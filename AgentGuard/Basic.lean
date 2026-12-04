@@ -2,6 +2,7 @@ import Lean
 
 open Lean
 
+-- 1. STATE AND ACTION STRUCTURES
 
 structure State where
   budget : Nat
@@ -16,118 +17,88 @@ structure Action where
   requiredTools : List String
   deriving Repr, FromJson, ToJson
 
-def isAuthorized (s : State) (a : Action) : Bool :=
-  s.allowedTools.contains a.tool
 
-def withinBudget (s : State) (a : Action) : Bool :=
-  decide (s.spent + a.cost ≤ s.budget)
+-- 2. SAFETY PREDICATES
 
-def meetsPreconditions (s : State) (a : Action) : Bool :=
-  a.requiredTools.all (fun tool => s.history.contains tool)
+def authorized (s : State) (a : Action) : Prop :=
+  a.tool ∈ s.allowedTools
 
-def isValid (s : State) (a : Action) : Bool :=
-  isAuthorized s a &&
-  withinBudget s a &&
-  meetsPreconditions s a
+def withinBudget (s : State) (a : Action) : Prop :=
+  s.spent + a.cost ≤ s.budget
+
+def preconditionsMet (s : State) (a : Action) : Prop :=
+  ∀ t ∈ a.requiredTools, t ∈ s.history
+
+
+-- 3. COMBINED SAFETY GUARD
+
+def safetyGuard (s : State) (a : Action) : Prop :=
+  authorized s a ∧
+  withinBudget s a ∧
+  preconditionsMet s a
+
+
+-- 4. DECIDABILITY
+
+instance (s : State) (a : Action) :
+    Decidable (safetyGuard s a) := by
+  unfold safetyGuard authorized withinBudget preconditionsMet
+  infer_instance
+
+
+-- 5. CONVERT PROPOSITION TO BOOLEAN
+
+def isSafe (s : State) (a : Action) : Bool :=
+  decide (safetyGuard s a)
+
+
+-- 6. STATE TRANSITION FUNCTION
 
 def transition (s : State) (a : Action) : State :=
-  if isValid s a then
+  if safetyGuard s a then
     { s with
       spent := s.spent + a.cost
       history := s.history ++ [a.tool] }
   else
     s
 
-def initialState : State :=
-  { budget := 100
-    spent := 0
-    allowedTools := ["search", "read"]
-    history := [] }
 
-def searchAction : Action :=
-  { tool := "search"
-    cost := 20
-    requiredTools := [] }
+-- 7. AUTHORIZATION PROOF
 
-def deleteAction : Action :=
-  { tool := "delete"
-    cost := 10
-    requiredTools := [] }
-
-#eval isValid initialState searchAction
-#eval isValid initialState deleteAction
-
-#eval transition initialState searchAction
-#eval transition initialState deleteAction
+theorem authorization_safe
+    (s : State) (a : Action)
+    (h : safetyGuard s a) :
+    authorized s a := by
+  exact h.1
 
 
-def Authorization : Prop :=
-  ∀ (s : State) (a : Action),
-    isValid s a = true →
-    isAuthorized s a = true
+-- 8. PRECONDITION PROOF
 
-def executeSequence (s : State) (actions : List Action) : State :=
-  match actions with
-  | [] => s
-  | a :: rest => executeSequence (transition s a) rest
+theorem preconditions_safe
+    (s : State) (a : Action)
+    (h : safetyGuard s a) :
+    preconditionsMet s a := by
+  exact h.2.2
 
-def BudgetPreservation : Prop :=
-  ∀ (s : State) (actions : List Action),
-    s.spent ≤ s.budget →
-    (executeSequence s actions).spent ≤ s.budget
 
-def PreconditionValidity : Prop :=
-  ∀ (s : State) (a : Action),
-    isValid s a = true →
-    meetsPreconditions s a = true
+-- 9. BUDGET PRESERVATION PROOF
 
-def StateIntegrity : Prop :=
-  ∀ (s : State) (a : Action),
-    isValid s a = false →
-    transition s a = s
-
-theorem authorization_proof : Authorization := by
-  intro s a h
-  simp [isValid] at h
-  exact h.1.1
-
-theorem precondition_proof : PreconditionValidity := by
-  intro s a h
-  simp [isValid] at h
-  exact h.2
-
-theorem integrity_proof : StateIntegrity := by
-  intro s a h
-  simp [transition, h]
-
-theorem budget_step (s : State) (a : Action)
+theorem budget_safe
+    (s : State) (a : Action)
     (h : s.spent ≤ s.budget) :
-    (transition s a).spent ≤ s.budget := by
-  by_cases hv : isValid s a = true
-  · have hb := hv
-    simp [isValid, withinBudget] at hb
-    simpa [transition, hv] using hb.1.2
-  · simpa [transition, hv] using h
+    (transition s a).spent ≤
+    (transition s a).budget := by
 
-theorem budget_unchanged (s : State) (a : Action) :
-    (transition s a).budget = s.budget := by
-  by_cases h : isValid s a = true
-  · simp [transition, h]
-  · simp [transition, h]
+  by_cases hg : safetyGuard s a
+  · have hb := hg.2.1
+    simpa [transition, hg, withinBudget] using hb
+  · simpa [transition, hg] using h
 
-theorem budget_proof : BudgetPreservation := by
-  intro s actions
-  induction actions generalizing s with
-  | nil =>
-    intro h
-    simpa [executeSequence] using h
-  | cons a rest ih =>
-    intro h
-    have hStep := budget_step s a h
-    have hBudget := budget_unchanged s a
-    have hNext : (transition s a).spent ≤
-        (transition s a).budget := by
-      rw [hBudget]
-      exact hStep
-    have hResult := ih (transition s a) hNext
-    simpa [executeSequence, hBudget] using hResult
+
+-- 10. STATE INTEGRITY PROOF
+
+theorem state_integrity
+    (s : State) (a : Action)
+    (h : ¬ safetyGuard s a) :
+    transition s a = s := by
+  simp [transition, h]

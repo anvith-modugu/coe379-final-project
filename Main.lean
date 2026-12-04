@@ -1,28 +1,41 @@
 import AgentGuard
-import Lean
 
 open Lean
 
-structure GuardRequest where
+-- JSON input from Python
+
+structure Request where
   state : State
   action : Action
   deriving FromJson
 
-structure GuardResponse where
+
+-- JSON output to Python
+
+structure Response where
   accepted : Bool
   state : State
   deriving ToJson
 
+
 def main : IO Unit := do
+
+  -- Read input from Python
   let stdin ← IO.getStdin
-  let input ← stdin.getLine
+  let line ← stdin.getLine
 
-  let request ← IO.ofExcept
-    (Json.parse input >>= fromJson? (α := GuardRequest))
+  -- Parse JSON into a Request
+  match Json.parse line >>=
+    (fun j => fromJson? (α := Request) j) with
 
-  let response : GuardResponse := {
-    accepted := isValid request.state request.action
-    state := transition request.state request.action
-  }
+  | .error msg =>
+    throw (IO.userError msg)
 
-  IO.println (toJson response).compress
+  | .ok req =>
+    let response : Response := {
+      accepted := isSafe req.state req.action
+      state := transition req.state req.action
+    }
+
+    -- Return JSON to Python
+    IO.println (toJson response).compress
