@@ -1,0 +1,10 @@
+name = "AgentGuard"
+version = "0.1.0"
+defaultTargets = ["agentguard"]
+
+[[lean_lib]]
+name = "AgentGuard"
+
+[[lean_exe]]
+name = "agentguard"
+root = "Main"
